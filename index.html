@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4f46e5" />
+  <title>Напоминания</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body {
+      background: #f3f4f6;
+      color: #1f2937;
+      min-height: 100vh;
+      padding: 20px;
+      padding-bottom: 80px;
+    }
+    h1 {
+      font-size: 24px;
+      margin-bottom: 16px;
+      color: #4f46e5;
+    }
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .card h3 {
+      font-size: 16px;
+      margin-bottom: 4px;
+    }
+    .card .time {
+      font-size: 22px;
+      font-weight: bold;
+      color: #4f46e5;
+    }
+    .card .desc {
+      font-size: 14px;
+      color: #6b7280;
+      margin-top: 4px;
+    }
+    .card .actions {
+      margin-top: 8px;
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+    button:active { opacity: 0.7; }
+    .btn-primary {
+      background: #4f46e5;
+      color: #fff;
+      width: 100%;
+      padding: 14px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .btn-danger {
+      background: #fee2e2;
+      color: #dc2626;
+    }
+    .btn-secondary {
+      background: #e5e7eb;
+      color: #374151;
+    }
+    .form-group {
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 4px;
+      color: #374151;
+    }
+    input {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 16px;
+    }
+    input:focus {
+      outline: 2px solid #4f46e5;
+      border-color: transparent;
+    }
+    .empty {
+      text-align: center;
+      color: #9ca3af;
+      padding: 40px 20px;
+      font-size: 14px;
+    }
+    .status {
+      font-size: 12px;
+      color: #6b7280;
+      margin-top: 4px;
+    }
+    .permission-btn {
+      background: #fef3c7;
+      color: #92400e;
+      width: 100%;
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <h1>⏰ Напоминания</h1>
+
+  <button id="permissionBtn" class="permission-btn" style="display:none;">
+    🔔 Разрешить уведомления
+  </button>
+
+  <div class="card">
+    <div class="form-group">
+      <label for="title">Что напомнить?</label>
+      <input type="text" id="title" placeholder="Например: выпить воды" maxlength="60" />
+    </div>
+    <div class="form-group">
+      <label for="time">Когда?</label>
+      <input type="datetime-local" id="time" />
+    </div>
+    <button class="btn-primary" id="addBtn">Добавить напоминание</button>
+  </div>
+
+  <div id="list"></div>
+
+  <script>
+    // ====== Хранилище ======
+    const STORAGE_KEY = 'reminders';
+
+    function loadReminders() {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    }
+    function saveReminders(list) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    }
+
+    // ====== Уведомления ======
+    async function requestPermission() {
+      if (!('Notification' in window)) {
+        alert('Ваш браузер не поддерживает уведомления');
+        return false;
+      }
+      if (Notification.permission === 'granted') return true;
+      if (Notification.permission === 'denied') return false;
+      const perm = await Notification.requestPermission();
+      return perm === 'granted';
+    }
+
+    function updatePermissionButton() {
+      const btn = document.getElementById('permissionBtn');
+      if (!('Notification' in window)) {
+        btn.style.display = 'none';
+        return;
+      }
+      if (Notification.permission === 'default') {
+        btn.style.display = 'block';
+      } else {
+        btn.style.display = 'none';
+      }
+    }
+
+    document.getElementById('permissionBtn').addEventListener('click', async () => {
+      await requestPermission();
+      updatePermissionButton();
+    });
+
+    // ====== Таймеры ======
+    const timers = {};
+
+    function scheduleNotification(reminder) {
+      // Очищаем старый таймер, если был
+      if (timers[reminder.id]) {
+        clearTimeout(timers[reminder.id]);
+        delete timers[reminder.id];
+      }
+
+      const delay = reminder.time - Date.now();
+      if (delay <= 0) return; // уже прошло
+
+      // setTimeout ограничен ~24.8 днями, но для MVP ок
+      timers[reminder.id] = setTimeout(async () => {
+        // Показываем уведомление
+        if (Notification.permission === 'granted') {
+          try {
+            new Notification('⏰ Напоминание', {
+              body: reminder.title,
+              tag: reminder.id,
+              requireInteraction: true,
+            });
+          } catch (e) {
+            console.error('Ошибка уведомления:', e);
+          }
+        }
+        // Вибрация (если поддерживается)
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+
+        // Удаляем напоминание после срабатывания
+        removeReminder(reminder.id, false);
+        render();
+      }, delay);
+    }
+
+    // ====== CRUD ======
+    function addReminder(title, timeStr) {
+      const time = new Date(timeStr).getTime();
+      if (!title.trim()) {
+        alert('Введите текст напоминания');
+        return;
+      }
+      if (isNaN(time)) {
+        alert('Выберите время');
+        return;
+      }
+      if (time <= Date.now()) {
+        alert('Время должно быть в будущем');
+        return;
+      }
+
+      const list = loadReminders();
+      const reminder = {
+        id: Date.now().toString(),
+        title: title.trim(),
+        time,
+      };
+      list.push(reminder);
+      saveReminders(list);
+      scheduleNotification(reminder);
+    }
+
+    function removeReminder(id, save = true) {
+      if (timers[id]) {
+        clearTimeout(timers[id]);
+        delete timers[id];
+      }
+      if (save) {
+        const list = loadReminders().filter(r => r.id !== id);
+        saveReminders(list);
+      } else {
+        // Убираем из хранилища без перезаписи таймера
+        const list = loadReminders().filter(r => r.id !== id);
+        saveReminders(list);
+      }
+    }
+
+    // ====== Рендер ======
+    function render() {
+      const listEl = document.getElementById('list');
+      const reminders = loadReminders().sort((a, b) => a.time - b.time);
+
+      if (reminders.length === 0) {
+        listEl.innerHTML = '<div class="empty">Пока нет напоминаний.<br>Добавьте первое выше 👆</div>';
+        return;
+      }
+
+      listEl.innerHTML = reminders.map(r => {
+        const date = new Date(r.time);
+        const dateStr = date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+        const timeStr = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        const isPast = r.time < Date.now();
+        return `
+          <div class="card" data-id="${r.id}">
+            <div class="time">${timeStr} <span style="font-size:14px;color:#6b7280;">${dateStr}</span></div>
+            <div class="desc">${escapeHtml(r.title)}</div>
+            ${isPast ? '<div class="status">⚠️ Время прошло</div>' : ''}
+            <div class="actions">
+              <button class="btn-danger" onclick="deleteReminder('${r.id}')">Удалить</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    window.deleteReminder = function(id) {
+      removeReminder(id, true);
+      render();
+    };
+
+    // ====== Инициализация ======
+    document.getElementById('addBtn').addEventListener('click', () => {
+      const title = document.getElementById('title').value;
+      const time = document.getElementById('time').value;
+      addReminder(title, time);
+      document.getElementById('title').value = '';
+      document.getElementById('time').value = '';
+      render();
+    });
+
+    // Восстанавливаем напоминания при загрузке
+    function init() {
+      updatePermissionButton();
+      const reminders = loadReminders();
+      reminders.forEach(scheduleNotification);
+      render();
+
+      // Регистрация Service Worker (для PWA)
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('service-worker.js').catch(console.error);
+      }
+    }
+
+    // Обновляем статус «прошло» раз в минуту
+    setInterval(render, 60000);
+
+    init();
+  </script>
+</body>
+</html>
